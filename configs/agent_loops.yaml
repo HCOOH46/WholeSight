@@ -1,0 +1,20 @@
+- name: wsi_sft_aligned_eval
+  _target_: neutral_open.wsi_agent.verl_eval_agent_loop.SftAlignedEvalToolAgentLoop
+
+- name: wsi_mas_sft_aligned_eval
+  _target_: neutral_open.wsi_agent.verl_mas_eval_agent_loop.MasSftAlignedEvalToolAgentLoop
+  fork_max_crop_calls: 2
+  fork_max_turns: 4
+
+- name: wsi_trajectory_rl_rl
+  _target_: neutral_open.wsi_agent.stage1_rl_agent_loop.Stage1RLRolloutAgentLoop
+
+- name: wsi_trajectory_rl_rl_12turn
+  _target_: neutral_open.wsi_agent.stage1_rl_12turn_agent_loop.Stage1RL12TurnRolloutAgentLoop
+  max_crop_calls: 10
+  terminal_reserve_tokens: 4096
+
+- name: wsi_mas_trajectory_rl_rl
+  _target_: neutral_open.wsi_agent.verl_mas_rl_agent_loop.MasTrajectoryRLRlToolAgentLoop
+  fork_max_crop_calls: 2
+  fork_max_turns: 4

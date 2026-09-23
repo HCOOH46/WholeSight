@@ -1,0 +1,32 @@
+tools:
+  - class_name: neutral_open.wsi_agent.verl_tools.NavigateWithKeepTool
+    config:
+      type: native
+      feature_root: ${oc.env:WSI_FEATURE_ROOT}
+      artifact_root: ${oc.env:WSI_ARTIFACT_ROOT}
+      keep_model_name: ${oc.env:KEEP_MODEL_PATH}
+      device: ${oc.env:WSI_TOOL_DEVICE,cuda:0}
+      keep_batch_size: 8
+      expected_feature_dim: 768
+      call_lease_seconds: 600.0
+      call_wait_timeout: 600.0
+      slide_pool_size: 4
+      require_local_runtime: true
+
+  - class_name: neutral_open.wsi_agent.verl_tools.CropViewTool
+    config:
+      type: native
+      feature_root: ${oc.env:WSI_FEATURE_ROOT}
+      artifact_root: ${oc.env:WSI_ARTIFACT_ROOT}
+      keep_model_name: ${oc.env:KEEP_MODEL_PATH}
+      device: ${oc.env:WSI_TOOL_DEVICE,cuda:0}
+      keep_batch_size: 8
+      expected_feature_dim: 768
+      call_lease_seconds: 600.0
+      call_wait_timeout: 600.0
+      slide_pool_size: 4
+      require_local_runtime: true
+
+  - class_name: neutral_open.wsi_agent.verl_tools.RegionForkControlTool
+    config:
+      type: native
