@@ -9,8 +9,9 @@
   management, and fulltrace terminal protocol.
 - Trajectory reward
   `R = R_acc + R_fmt`.
-- DAPO with asymmetric clipping, token-level
-  loss aggregation, no KL reward, and no overlong shaping.
+- DAPO-style policy optimization with asymmetric clipping, token-level
+  loss aggregation, no KL reward or KL loss, and no overlong shaping.
+  Dynamic group filtering is disabled.
 - Validation-only rollout and offline evaluation entry points.
 - Reward, protocol, rollout, transport, and model-runtime tests.
 - `Search` is called `NavigateWithKeepTool`, Crop_view is called `CropViewTool`
@@ -27,7 +28,7 @@ export MODEL_PATH=/path/to/model
 export OUT_ROOT=/path/to/output
 export TRAIN_FILE=/path/to/train.parquet
 export VAL_FILE=/path/to/val.parquet
-bash scripts/supervised_sft/run_supervised_sft.sh
+bash scripts/supervised_train/run_supervised_sft.sh
 ```
 
 ## RL
@@ -35,6 +36,9 @@ bash scripts/supervised_sft/run_supervised_sft.sh
 Expected RL rows contain `prompt`, `reward_model.ground_truth`, `agent_name`,
 and generic `extra_info` bindings for the slide and feature files. Dataset
 provenance is neither required nor consumed by the reward.
+
+The default prompt batch size is BS=18 (`TRAIN_BATCH_SIZE=18`), with
+`PPO_MINI_BATCH_SIZE=18` and 8 rollouts per prompt (144 trajectories per batch).
 
 ```bash
 export MODEL_PATH=/path/to/sft-model
