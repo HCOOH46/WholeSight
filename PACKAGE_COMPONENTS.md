@@ -2,7 +2,7 @@
 
 ## Supervised fine-tuning
 
-- data normalization and splitting;
+- prepared trajectory loading and splitting;
 - optional external path remapping;
 - multi-turn multimodal SFT trainer entry point;
 - grid launcher and log summary utilities;
@@ -10,7 +10,7 @@
 
 ## Reinforcement learning
 
-- generic RL row compiler;
+- choice-question manifest to RL Parquet compiler;
 - twelve-turn tool-agent rollout;
 - trajectory trace and marker transport;
 - simplified trajectory reward;
@@ -32,5 +32,15 @@
 
 - reward, advantage, marker, monitoring, and agent-manager tests;
 - fulltrace protocol tests;
-- model runtime and packed-attention tests;
-- dry-run launch paths for SFT, RL, and evaluation.
+- model runtime and packed-attention tests.
+
+## Run WholeSight
+
+Set the model and data paths in the linked README sections before running
+each command from the repository root.
+
+| Stage | Command |
+| --- | --- |
+| [Supervised fine-tuning](README.md#sft) | `bash scripts/supervised_train/run_supervised_sft.sh` |
+| [Online RL](README.md#rl) | `bash scripts/run_rl.sh` |
+| [Evaluation](README.md#evaluation) | `bash scripts/run_eval.sh` |

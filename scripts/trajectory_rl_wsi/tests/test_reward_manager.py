@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import subprocess
 import sys
 
 import h5py
 import numpy as np
+import pyarrow.parquet as pq
 import pytest
 import torch
 
@@ -38,11 +40,11 @@ def _assert_constraint_violation(result, expected_error: str) -> None:
     assert expected_error in result["wsi_trajectory_rl_audit"]["constraint_error"]
 
 
-def _feature_h5(tmp_path, *, pooled: bool = False) -> tuple[str, dict]:
+def _feature_h5(tmp_path, *, pooled: bool = False, dtype="float32") -> tuple[str, dict]:
     path = tmp_path / ("pooled.h5" if pooled else "patches.h5")
     count = 1 if pooled else 5
     with h5py.File(path, "w") as handle:
-        handle.create_dataset("features", data=np.zeros((count, 768), dtype=np.float32))
+        handle.create_dataset("features", data=np.zeros((count, 768), dtype=dtype))
         handle.create_dataset("coords", data=np.zeros((count, 2), dtype=np.int64))
     return str(path), {
         "contract_version": "keep-runtime-contract-v2",
@@ -351,6 +353,59 @@ def _process(payload):
     return [step["process_reward"] for step in payload["steps"]]
 
 
+@pytest.mark.parametrize("dtype", ["float16", "float32"])
+def test_choice_parquet_matches_tool_and_reward_contracts(tmp_path, dtype):
+    from neutral_open.wsi_agent.verl_rl_data import build_verl_row, write_parquet
+    from neutral_open.wsi_agent.verl_tools import VerlWsiSessionBinding
+
+    feature = _feature_h5(tmp_path, dtype=dtype)
+    trace = _single_trace(feature, answer="AD")
+    contract = _extra_info(trace)["feature_contract"]
+    contract["features"]["dtype"] = dtype
+    slide = str(tmp_path / "patches.svs")
+    manifest = tmp_path / "artifacts.json"
+    manifest.write_text(json.dumps({
+        "schema_version": contract["contract_version"],
+        "case_id": "patches",
+        "slide_path": slide,
+        "patch_features_h5": feature[0],
+        "contract": {**contract, "patch_size": 256, "overlap": 0},
+        "h5_sha256": contract["h5_sha256"],
+        "coordinate_sha256": contract["coordinate_sha256"],
+    }))
+    truth = _ground_truth("AD")
+    record = {
+        "case_id": "question-1",
+        "slide_id": "patches",
+        "slide_path": slide,
+        "feature_path": feature[0],
+        "artifacts_path": str(manifest),
+        "question": "Which option?",
+        "question_kind": "choice",
+        "options": truth["options"],
+        "metadata": {"dataset_record": {"answer": "AD", "answer_index": 29}},
+    }
+    row = build_verl_row(record, ordered_index=0)
+    path = write_parquet([row], tmp_path / "train.parquet")
+    restored = pq.read_table(path).to_pylist()[0]
+    assert restored["reward_model"]["ground_truth"] == truth
+    extra = restored["extra_info"]
+    tools = extra["tools_kwargs"]
+    assert tools["navigate_with_keep"] == tools["crop_view"]
+    VerlWsiSessionBinding.model_validate(tools["crop_view"]["create_kwargs"])
+    batch = _proto([trace], ["AD"])
+    batch.non_tensor_batch["reward_model"][0] = restored["reward_model"]
+    batch.non_tensor_batch["extra_info"][0] = extra
+    manager = WsiTrajectoryRLRewardManager(
+        config={"reward": {"reward_kwargs": {"simplified_effective": True}}}, tokenizer=None
+    )
+    result = asyncio.run(manager.run_single(batch))
+    assert result["reward_extra_info"]["r_answer"] == 1.0
+    record["metadata"]["dataset_record"]["answer_index"] = 0
+    with pytest.raises(ValueError, match="disagree"):
+        build_verl_row(record, ordered_index=0)
+
+
 def test_uses_experimental_reward_manager_registry():
     assert issubclass(WsiTrajectoryRLRewardManager, RewardManagerBase)
     assert get_reward_manager_cls("wsi_trajectory_rl") is WsiTrajectoryRLRewardManager
@@ -537,6 +592,22 @@ def test_invalid_tool_call_consumes_budget_and_keeps_protocol_penalty(tmp_path):
     assert result["reward_extra_info"]["r_gate"] == 1.0
     assert result["reward_score"]["tool_efficiency"] == pytest.approx(0.85)
     assert _process(result["reward_score"])[0] == pytest.approx(-0.25)
+
+
+def test_second_search_uses_the_standard_failed_tool_penalty(tmp_path):
+    from neutral_open.wsi_agent.stage1_rl_agent_loop import _INVALID_ACTION_PENALTIES
+
+    feature = _feature_h5(tmp_path)
+    trace = _single_trace(feature)
+    penalty = _INVALID_ACTION_PENALTIES["duplicate_navigation"]
+    repeated = _navigate(1, (32, 36), feature, penalty, 0.2)
+    repeated.update(runtime_event="invalid", error_code="duplicate_navigation", tool_ok=False, image_count=0)
+    trace["steps"] = [trace["steps"][0], repeated]
+    trace["termination_reason"] = "invalid_tool_action"
+    result = _run_simplified(trace, "B")
+    assert result["reward_extra_info"]["r_process"] == pytest.approx(-0.25)
+    assert result["reward_extra_info"]["r_answer"] == 0.0
+    assert result["wsi_trajectory_rl_audit"]["category"] != "reward_constraint_violation"
 
 
 def test_duplicate_view_consumes_budget_and_keeps_duplicate_penalty(tmp_path):

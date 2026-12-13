@@ -37,6 +37,7 @@ from verl.utils import hf_tokenizer
 from verl.utils.chat_template import apply_chat_template, extract_system_prompt_and_generation
 from verl.utils.dataset.dataset_utils import DatasetPadMode
 from verl.utils.dataset.vision_utils import process_image, process_video
+from verl.utils.dataset.wsi_fulltrace_contract import fulltrace_chat_template
 from verl.utils.fs import copy_local_path_from_hdfs
 from verl.utils.py_functional import convert_nested_value_to_list_recursive
 
@@ -85,6 +86,11 @@ def _resolve_supervised_local_path(path: str) -> str:
     return path
 
 
+def _parse_parquet_list(value: Any) -> Any:
+    """Structured and JSON-encoded trajectory columns are both used in Parquet."""
+    if isinstance(value, str):
+        value = json.loads(value)
+    return convert_nested_value_to_list_recursive(value)
 
 
 def _maybe_parse_content_blocks(content: Any) -> Any:
@@ -326,6 +332,10 @@ class MultiTurnSFTDataset(Dataset):
             tokenizer = hf_tokenizer(tokenizer)
         self.tokenizer: PreTrainedTokenizer = tokenizer
         self.processor = processor
+        if config.get("wsi_fulltrace", False):
+            template = getattr(processor, "chat_template", None) or tokenizer.chat_template
+            self.apply_chat_template_kwargs = dict(self.apply_chat_template_kwargs)
+            self.apply_chat_template_kwargs["chat_template"] = fulltrace_chat_template(template)
 
         self._download()
         self._read_files_and_process()
@@ -364,13 +374,13 @@ class MultiTurnSFTDataset(Dataset):
             print(f"selected {self.max_samples} random samples out of {total}")
 
         # Extract messages list from dataframe
-        self.messages = self.dataframe[self.messages_key].apply(convert_nested_value_to_list_recursive).tolist()
+        self.messages = self.dataframe[self.messages_key].apply(_parse_parquet_list).tolist()
 
         # Extract tools list from dataframe
         if self.tools_key in self.dataframe.columns:
             self.tools = (
                 self.dataframe[self.tools_key]
-                .apply(convert_nested_value_to_list_recursive)
+                .apply(_parse_parquet_list)
                 .apply(_normalize_supervised_tools_schema)
                 .tolist()
             )
@@ -545,6 +555,7 @@ class MultiTurnSFTDataset(Dataset):
 
     def __getitem__(self, item):
         row_dict: dict = self.dataframe.iloc[item].to_dict()
+        row_dict[self.messages_key] = self.messages[item]
         messages = self._build_messages(row_dict)
         tools = self.tools[item] if self.tools is not None else None
         enable_thinking = (

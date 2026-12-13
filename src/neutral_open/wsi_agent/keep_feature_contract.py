@@ -97,6 +97,53 @@ def _require_mapping(value: Any, label: str) -> Mapping[str, Any]:
     return value
 
 
+def dataset_feature_contract(binding: Mapping[str, str]) -> dict[str, Any]:
+    """Bind a Parquet row to the same KEEP manifest the tool will read at rollout."""
+    manifest = _load_manifest(Path(binding["artifacts_path"]))
+    if manifest.get("case_id") != binding["slide_id"]:
+        raise ValueError("artifacts.json case_id does not match slide_id")
+    for field, key in (("slide_path", "slide_path"), ("patch_features_h5", "feature_path")):
+        if _manifest_path(manifest, field) != Path(binding[key]):
+            raise ValueError(f"artifacts.json {field} does not match {key}")
+    contract = _require_mapping(manifest.get("contract"), "artifacts.json.contract")
+    features = _require_mapping(contract.get("features"), "contract.features")
+    coords = _require_mapping(contract.get("coords"), "contract.coords")
+    if (
+        contract.get("encoder") != "keep"
+        or contract.get("target_magnification") != 20
+        or contract.get("patch_size") != 256
+        or contract.get("patch_read_size") != 256
+        or contract.get("overlap") != 0
+        or features.get("dataset") != "features"
+        or features.get("shape") != "[N,768]"
+        or features.get("dtype") not in ("float16", "float32")
+        or coords.get("dataset") != "coords"
+        or coords.get("shape") != "[N,2]"
+        or coords.get("dtype") != "int64"
+    ):
+        raise ValueError("expected aligned KEEP 20x/256 patch features and coordinates")
+    h5 = _require_mapping(manifest.get("h5_sha256"), "h5_sha256")
+    coordinates = _require_mapping(manifest.get("coordinate_sha256"), "coordinate_sha256")
+    for key in ("patch_features_h5", "patch_h5"):
+        _require_sha(h5.get(key), key)
+    canonical = _require_sha(coordinates.get("canonical"), "canonical")
+    if coordinates.get("feature_coords") != canonical or coordinates.get("patch_coords") != canonical:
+        raise ValueError("feature and patch coordinate digests disagree")
+    return {
+        "version": "keep-patch-features-mag20-v2",
+        "contract_version": manifest["schema_version"],
+        "pooled": False,
+        "encoder": contract["encoder"],
+        "mag": contract["target_magnification"],
+        "target_magnification": contract["target_magnification"],
+        "patch_read_size": contract["patch_read_size"],
+        "features": features,
+        "coords": coords,
+        "h5_sha256": h5,
+        "coordinate_sha256": coordinates,
+    }
+
+
 def _canonical_coord_sha256(coords: np.ndarray) -> str:
     canonical = np.ascontiguousarray(np.asarray(coords, dtype=np.int64))
     return hashlib.sha256(canonical.tobytes(order="C")).hexdigest()
@@ -239,8 +286,11 @@ def resolve_keep_feature_contract(
             raise ValueError(f"per-patch KEEP features must have shape (N, {expected_dim})")
         if features.shape[0] <= 0 or feature_coords.shape != (features.shape[0], 2):
             raise ValueError("KEEP features and coords must be aligned non-empty rows")
-        if features.dtype != np.dtype("float32") or feature_coords.dtype != np.dtype("int64"):
-            raise ValueError("KEEP H5 must use features=float32 and coords=int64")
+        if features.dtype not in (np.dtype("float16"), np.dtype("float32")) or feature_coords.dtype != np.dtype("int64"):
+            raise ValueError("KEEP H5 must use float16/float32 features and int64 coords")
+        declared_dtype = contract.get("features", {}).get("dtype")
+        if declared_dtype is not None and declared_dtype != features.dtype.name:
+            raise ValueError("KEEP feature dtype differs from artifacts.json")
         feature_count = int(features.shape[0])
         feature_attrs = {
             str(key): _python_value(value) for key, value in features.attrs.items()

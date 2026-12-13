@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Normalize SUPERVISED ReAct SFT parquet for Qwen3.5 native tool ChatML.
+"""Legacy SUPERVISED ReAct conversion, for archived data only.
+
+WholeSight consumes the prepared fulltrace Parquet directly. Running this
+converter on those trajectories would replace their tool and answer schemas.
 
 Input parquet came from Codex/SUPERVISED traces using assistant text like:
   <observation>...</observation><think>...</think><tool_call>{...}</tool_call>

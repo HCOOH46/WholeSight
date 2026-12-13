@@ -69,7 +69,7 @@ _INVALID_ACTION_PENALTIES = {
     "empty_tool_arguments": -0.50,
     "first_action_not_tool_call": -0.50,
     "first_tool_not_navigation": -0.50,
-    "duplicate_navigation": -0.50,
+    "duplicate_navigation": -0.25,  # Standard failed-tool penalty.
     "unknown_tool": -0.50,
     "invalid_tool_schema": -0.35,
     "invalid_view_id": -0.35,
@@ -231,7 +231,7 @@ class Stage1RLRolloutAgentLoop(WsiProcessTraceMixin, ToolAgentLoop):
     @staticmethod
     def _validate_tool_bindings(agent_data: AgentData) -> None:
         bindings = []
-        required = {"session_id", "slide_id", "slide_path", "feature_path"}
+        required = {"session_id", "slide_id", "slide_path", "feature_path", "artifacts_path"}
         for tool_name in _STAGE1_TOOL_NAMES:
             tool_kwargs = agent_data.tools_kwargs.get(tool_name)
             binding = (

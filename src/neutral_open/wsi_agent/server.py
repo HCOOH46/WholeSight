@@ -24,7 +24,6 @@ from neutral_open.wsi_core import (
     BBoxL0,
     H5KeepIndex,
     NavigationSpec,
-    PatchScoreMap,
     SlideGeometry,
     ViewRequest,
     ViewTransform,
@@ -1113,41 +1112,6 @@ class WsiToolServer:
         }
 
     @staticmethod
-    def _fit_navigation_spec_to_lattice(
-        score_map: PatchScoreMap,
-        geometry: SlideGeometry,
-        spec: NavigationSpec,
-    ) -> NavigationSpec:
-        """Shrink only an otherwise impossible window on a narrow WSI.
-
-        This preserves the 16x16 policy whenever it fits and never fabricates
-        padded patch cells. ``aggregate_navigation_windows`` still performs
-        the canonical coordinate and coverage validation.
-        """
-
-        coords = np.asarray(score_map.coords_l0, dtype=np.int64)
-        if coords.ndim != 2 or coords.shape != (len(coords), 2) or len(coords) == 0:
-            return spec
-        patch_w, patch_h = score_map.patch_size_l0
-        if patch_w <= 0 or patch_h <= 0:
-            return spec
-        grid_w = max(
-            geometry.width_l0 // patch_w,
-            int(coords[:, 0].max()) // patch_w + 1,
-        )
-        grid_h = max(
-            geometry.height_l0 // patch_h,
-            int(coords[:, 1].max()) // patch_h + 1,
-        )
-        fitted = (
-            min(spec.window_patches[0], grid_w),
-            min(spec.window_patches[1], grid_h),
-        )
-        if fitted[0] <= 0 or fitted[1] <= 0:
-            return spec
-        return replace(spec, window_patches=fitted)
-
-    @staticmethod
     def _session_info(state: _SessionState) -> dict[str, Any]:
         return {
             "session_id": state.session_id,
@@ -1589,26 +1553,8 @@ class WsiToolServer:
                 max_views=max_views,
                 nms_iou=0.25,
             )
-            requested_window_patches = spec.window_patches
-            lattice_fitted_spec = self._fit_navigation_spec_to_lattice(
-                score_map, state.geometry, spec
-            )
-            spec = lattice_fitted_spec
+            # A smaller window would change the 5x scale of the 1024px view.
             windows = aggregate_navigation_windows(score_map, state.geometry, spec)
-            coverage_fallback_applied = False
-            if not windows:
-                # Preserve the largest square field of view that meets the
-                # existing 10% coverage contract for an unusually sparse H5.
-                for edge in range(min(spec.window_patches) - 1, 0, -1):
-                    candidate_spec = replace(spec, window_patches=(edge, edge))
-                    candidate_windows = aggregate_navigation_windows(
-                        score_map, state.geometry, candidate_spec
-                    )
-                    if candidate_windows:
-                        spec = candidate_spec
-                        windows = candidate_windows
-                        coverage_fallback_applied = True
-                        break
             if not windows:
                 raise ToolServerError(
                     "no_navigation_windows",
@@ -1725,18 +1671,6 @@ class WsiToolServer:
                 warnings = [
                     "encoder_compatibility_unverified: the H5 does not record a KEEP checkpoint revision/hash"
                 ]
-                if lattice_fitted_spec.window_patches != requested_window_patches:
-                    warnings.append(
-                        "navigation_window_reduced_to_fit_slide_lattice: "
-                        f"requested {list(requested_window_patches)}, "
-                        f"used {list(lattice_fitted_spec.window_patches)}"
-                    )
-                if coverage_fallback_applied:
-                    warnings.append(
-                        "navigation_window_reduced_to_satisfy_patch_coverage: "
-                        f"requested {list(lattice_fitted_spec.window_patches)}, "
-                        f"used {list(spec.window_patches)}"
-                    )
                 if state.index.metadata.excluded_center_outside_count:
                     warnings.append(
                         "excluded KEEP patches whose centers fall outside the WSI: "
@@ -1751,11 +1685,9 @@ class WsiToolServer:
                     "candidate_stride_patches": 1,
                     "candidate_count": windows[0].candidate_count,
                     "eligible_candidate_count": windows[0].eligible_candidate_count,
-                    "requested_window_patches": list(requested_window_patches),
-                    "lattice_fitted_window_patches": list(
-                        lattice_fitted_spec.window_patches
-                    ),
-                    "coverage_fallback_applied": coverage_fallback_applied,
+                    "requested_window_patches": list(spec.window_patches),
+                    "lattice_fitted_window_patches": list(spec.window_patches),
+                    "coverage_fallback_applied": False,
                     "window_patches": list(spec.window_patches),
                     "high_score_fraction": spec.high_score_fraction,
                     "min_patch_coverage": spec.min_patch_coverage,

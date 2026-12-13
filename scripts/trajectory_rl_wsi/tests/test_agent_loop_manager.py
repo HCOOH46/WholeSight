@@ -231,6 +231,19 @@ def test_batch_manager_attaches_marker_rows_and_reward_extras(capsys: pytest.Cap
     assert json.loads(line.split(" ", 1)[1]) == telemetry
 
 
+def test_validation_exposes_binary_accuracy_instead_of_marker_sums():
+    from verl.trainer.ppo.reward import extract_reward
+
+    manager = object.__new__(WsiTrajectoryRLAgentLoopManager)
+    manager._wsi_audit_path = None
+    manager._wsi_reward_manager_cls = _FakeRewardManager
+    output = manager._attach_reward_results(_data(2), [_result(0), _result(1)])
+    manager._publish_validation_accuracy(output)
+    scores, extras = extract_reward(output)
+    assert scores.sum(-1).tolist() == [0.0, 1.0]
+    assert extras["acc"].tolist() == extras["r_answer"].tolist() == [0.0, 1.0]
+
+
 def test_batch_manager_uses_one_worker_for_single_row() -> None:
     manager = object.__new__(WsiTrajectoryRLAgentLoopManager)
     manager._wsi_audit_path = None

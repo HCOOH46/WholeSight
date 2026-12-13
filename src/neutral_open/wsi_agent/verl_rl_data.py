@@ -9,8 +9,10 @@ from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import Any
 
+from .keep_feature_contract import dataset_feature_contract
 from .native_prompt import (
     FULLTRACE_V5_TERMINAL_CONTRACT,
+    option_label,
     render_native_system_prompt,
     render_native_user_task,
 )
@@ -18,6 +20,7 @@ from .trajectory import digest_json
 from verl.utils.dataset.wsi_fulltrace_contract import validate_fulltrace_messages
 
 
+ROLLOUT_AGENT = "wsi_trajectory_rl_rl_12turn"
 QUESTION_KINDS = {"choice", "open", "judgement_yesno", "judgement_other"}
 
 
@@ -122,27 +125,40 @@ def batch_unique_by_slide(
 
 def _require_string(record: dict[str, Any], name: str) -> str:
     value = record.get(name)
-    if not isinstance(value, str) or not value:
+    if not isinstance(value, str) or not value.strip():
         raise ValueError(f"manifest row requires a non-empty {name}")
     return value
 
 
 def _session_binding(record: dict[str, Any]) -> dict[str, str]:
-    slide_id = _require_string(record, "slide_id")
-    slide_path = _require_string(record, "slide_path")
-    feature_path = _require_string(record, "feature_path")
-    session_digest = digest_json(
-        {
-            "slide_id": slide_id,
-            "slide_path": slide_path,
-            "feature_path": feature_path,
-        }
-    )
+    binding = {"slide_id": _require_string(record, "slide_id")}
+    for key in ("slide_path", "feature_path", "artifacts_path"):
+        binding[key] = str(Path(_require_string(record, key)).expanduser().resolve())
+    return {"session_id": f"slide_{digest_json(binding)[:32]}", **binding}
+
+
+def _choice_ground_truth(dataset_record: dict[str, Any], options: list[str]) -> dict[str, Any]:
+    """Keep labels, zero-based indices and answer text consistent, including AA and beyond."""
+    answer = _require_string(dataset_record, "answer").strip()
+    labels = [option_label(i) for i in range(len(options))]
+    index = dataset_record.get("answer_index")
+    if index is None:
+        matches = [i for i, label in enumerate(labels) if answer in (label, options[i])]
+        if len(matches) != 1:
+            raise ValueError("choice answer needs an unambiguous label or answer_index")
+        index = matches[0]
+    if isinstance(index, bool) or not isinstance(index, int) or not 0 <= index < len(options):
+        raise ValueError("choice answer_index must be a valid zero-based index")
+    if answer not in (labels[index], options[index]) or dataset_record.get(
+        "answer_text", options[index]
+    ) != options[index]:
+        raise ValueError("choice answer, answer_index and option text disagree")
     return {
-        "session_id": f"slide_{session_digest[:32]}",
-        "slide_id": slide_id,
-        "slide_path": slide_path,
-        "feature_path": feature_path,
+        "answer_index0": index,
+        "answer_number": index + 1,
+        "answer_letter": labels[index],
+        "answer_text": options[index],
+        "options": list(options),
     }
 
 
@@ -152,7 +168,7 @@ def build_verl_row(
     ordered_index: int,
     split: str = "holdout",
     data_source: str = "wsi_agent_data",
-    agent_name: str = "tool_agent",
+    agent_name: str = ROLLOUT_AGENT,
 ) -> dict[str, Any]:
     case_id = _require_string(record, "case_id")
     question = _require_string(record, "question")
@@ -165,9 +181,6 @@ def build_verl_row(
     dataset_record = metadata.get("dataset_record")
     if not isinstance(dataset_record, dict):
         raise ValueError("manifest metadata requires dataset_record")
-    ground_truth = dataset_record.get("answer")
-    if not isinstance(ground_truth, str) or not ground_truth.strip():
-        raise ValueError("dataset_record.answer must be a non-empty string")
     options = record.get("options", [])
     if not isinstance(options, list):
         raise ValueError("manifest options must be a list")
@@ -179,6 +192,16 @@ def build_verl_row(
         output_format=record.get("output_format"),
         terminal_contract=FULLTRACE_V5_TERMINAL_CONTRACT,
     )
+    if question_kind == "choice":
+        ground_truth = _choice_ground_truth(dataset_record, options)
+        answer_index = ground_truth["answer_index0"]
+    else:
+        if agent_name == ROLLOUT_AGENT:
+            raise ValueError("WholeSight RL and evaluation require choice questions")
+        ground_truth = _require_string(dataset_record, "answer")
+        answer_index = dataset_record.get("answer_index")
+        if answer_index is not None and type(answer_index) is not int:
+            raise ValueError("dataset_record.answer_index must be an integer or null")
     binding = _session_binding(record)
     manifest_index = record.get("_manifest_index", ordered_index)
     if isinstance(manifest_index, bool) or not isinstance(manifest_index, int):
@@ -186,11 +209,6 @@ def build_verl_row(
     collection_id = metadata.get("collection_id", "default")
     if not isinstance(collection_id, str) or not collection_id:
         raise ValueError("manifest metadata collection_id must be a string")
-    answer_index = dataset_record.get("answer_index")
-    if answer_index is not None and (
-        isinstance(answer_index, bool) or not isinstance(answer_index, int)
-    ):
-        raise ValueError("dataset_record.answer_index must be an integer or null")
     prompt = [
         {
             "role": "system",
@@ -212,6 +230,10 @@ def build_verl_row(
             "ordered_index": ordered_index,
             "split": split,
             "case_id": case_id,
+            "slide_id": binding["slide_id"],
+            "slide_path": binding["slide_path"],
+            "feature_path": binding["feature_path"],
+            "feature_contract": dataset_feature_contract(binding),
             "collection_id": collection_id,
             "question_kind": question_kind,
             "answer_index": answer_index,
@@ -232,7 +254,7 @@ def build_verl_rows(
     batch_size: int | None = None,
     split: str = "holdout",
     data_source: str = "wsi_agent_data",
-    agent_name: str = "tool_agent",
+    agent_name: str = ROLLOUT_AGENT,
 ) -> list[dict[str, Any]]:
     if limit is not None and (isinstance(limit, bool) or limit <= 0):
         raise ValueError("limit must be a positive integer")
@@ -284,13 +306,22 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--split", default="holdout")
     parser.add_argument("--data-source", default="wsi_agent_data")
-    parser.add_argument("--agent-name", default="tool_agent")
+    parser.add_argument("--agent-name", default=ROLLOUT_AGENT)
+    parser.add_argument(
+        "--artifacts-root", type=Path,
+        help="Use <root>/wsi_<slide_id>/artifacts.json for rows without artifacts_path",
+    )
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     records = load_manifest(args.manifest)
+    if args.artifacts_root is not None:
+        for record in records:
+            slide_id = _require_string(record, "slide_id")
+            path = args.artifacts_root / f"wsi_{slide_id}" / "artifacts.json"
+            record.setdefault("artifacts_path", str(path))
     rows = build_verl_rows(
         records,
         limit=args.limit,

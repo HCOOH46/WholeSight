@@ -53,10 +53,13 @@ VAL_FILE=$(supervised_sft_map_path "$VAL_FILE")
 supervised_sft_require_path TRAIN_FILE "$TRAIN_FILE"
 supervised_sft_require_path VAL_FILE "$VAL_FILE"
 supervised_sft_require_path VERL_ROOT "$VERL_ROOT"
-supervised_sft_require_path PYTHON "$PYTHON"
+if ! command -v "$PYTHON" >/dev/null; then
+  echo "Missing Python interpreter: $PYTHON" >&2
+  exit 3
+fi
 supervised_sft_require_path MODEL_PATH "$MODEL_PATH"
 
-if [[ "$AUTO_REMAP_PARQUET_PATHS" == "1" ]]; then
+if [[ "$AUTO_REMAP_PARQUET_PATHS" == "1" && -n "$SUPERVISED_SFT_DATA_PREFIX_FROM" ]]; then
   REMAP_ROOT=${REMAP_ROOT:-$OUT_ROOT/path_mapped/$SUPERVISED_SFT_PROFILE_RESOLVED}
   mkdir -p "$REMAP_ROOT"
   remap_one() {
@@ -150,6 +153,8 @@ PYTHONPATH="$VERL_ROOT" CUDA_VISIBLE_DEVICES="$CUDA_VISIBLE_DEVICES" TOKENIZERS_
   data.num_workers="$NUM_WORKERS" \
   data.use_dynamic_bsz=false \
   data.max_token_len_per_gpu="$MAX_TOKEN_LEN_PER_GPU" \
+  +data.wsi_fulltrace=true \
+  data.enable_thinking_default=true \
   data.ignore_input_ids_mismatch=true \
   +data.drop_last="$DROP_LAST" \
   model.path="$MODEL_PATH" \

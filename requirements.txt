@@ -1,6 +1,11 @@
 # requirements.txt records the full set of dependencies for development
 accelerate
 codetiming
+cachetools
+h5py
+openslide-python
+pillow
+pydantic>=2
 datasets
 dill
 hydra-core
@@ -8,7 +13,7 @@ liger-kernel
 numpy<2.0.0
 pandas
 peft
-pyarrow>=19.0.0
+pyarrow>=19.0.0,<26
 pybind11
 pylatexenc
 pre-commit

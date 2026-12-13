@@ -40,7 +40,6 @@ TOOL_PROTOCOL_PENALTIES = {
     "empty_tool_arguments": -0.50,
     "first_action_not_tool_call": -0.50,
     "first_tool_not_navigation": -0.50,
-    "duplicate_navigation": -0.50,
     "unknown_tool": -0.50,
     "multiple_or_malformed_tool_calls": -0.50,
     "invalid_tool_schema": -0.35,
@@ -257,7 +256,7 @@ def _runtime_feature_binding(value: Any) -> dict[str, Any]:
         or contract["patch_read_size"] != 256
         or features.get("dataset") != "features"
         or features.get("shape") != "[N,768]"
-        or features.get("dtype") != "float32"
+        or features.get("dtype") not in ("float16", "float32")
         or coords.get("dataset") != "coords"
         or coords.get("shape") != "[N,2]"
         or coords.get("dtype") != "int64"

@@ -435,6 +435,17 @@ class WsiTrajectoryRLAgentLoopManager(AgentLoopManager):
             )
         return output
 
+    @staticmethod
+    def _publish_validation_accuracy(output: DataProto) -> None:
+        # Validation sums rm_scores over tokens. The training marker includes
+        # offsets and a checksum, so only expose binary correctness here.
+        accuracy = output.non_tensor_batch["r_answer"]
+        output.non_tensor_batch["acc"] = accuracy
+        output.meta_info["reward_extra_keys"] = [*REWARD_EXTRA_KEYS, "acc"]
+        scores = output.batch["rm_scores"]
+        scores.zero_()
+        scores[:, -1] = torch.as_tensor(accuracy, device=scores.device)
+
     @auto_await
     async def generate_sequences(self, prompts: DataProto) -> DataProto:
         prompts = self._bind_configured_agent_loop(prompts)
@@ -442,7 +453,10 @@ class WsiTrajectoryRLAgentLoopManager(AgentLoopManager):
             output = await self._generate_sequences_with_straggler_cutoff(prompts)
         else:
             output = await super().generate_sequences(prompts)
-        return await self._compute_trajectory_rl_rewards(output)
+        output = await self._compute_trajectory_rl_rewards(output)
+        if prompts.meta_info.get("validate", False):
+            self._publish_validation_accuracy(output)
+        return output
 
 
 class WsiTrajectoryRLFullyAsyncAgentLoopManager(WsiTrajectoryRLAgentLoopManager):
@@ -461,6 +475,8 @@ class WsiTrajectoryRLFullyAsyncAgentLoopManager(WsiTrajectoryRLAgentLoopManager)
         output_future = worker.generate_sequences.remote(prompts)
         output = await asyncio.wrap_future(output_future.future())
         output = await self._compute_trajectory_rl_rewards(output)
+        if prompts.meta_info.get("validate", False):
+            self._publish_validation_accuracy(output)
         # Each one-prompt async result has different telemetry. DataProto.concat
         # treats meta_info as batch-global and rejects conflicting values, so
         # retain telemetry in stdout/audit rather than per-sample meta_info.
